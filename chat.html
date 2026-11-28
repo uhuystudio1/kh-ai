@@ -1132,7 +1132,7 @@ async function sd(){
     else if(result.text){const n=addAI();n.bubble.appendChild(renderContent(result.text,true));appendTTSBtn(n.bubble,result.text);attachActions(n.toolbar,result.text,userText,result.finish_reason);saveCurrentChat();if(userSettings.autoPlay&&!getCreateZipPayload(result.text))speakText(result.text);}
     else{const n=addAI();n.bubble.textContent="[No reply]";}
   }catch(e){typingEl.style.display="none";const el=document.createElement("div");el.className="msg ai";el.textContent="ERROR: "+(e.message||"Unknown error");chat.appendChild(el);}
-  finally{typingEl.style.display="none";busy=false;btn.disabled=false;inp.focus();chat.scrollTop=chat.scrollHeight;}
+  finally{typingEl.style.display="none";saveCurrentChat();busy=false;btn.disabled=false;inp.focus();chat.scrollTop=chat.scrollHeight;}
 }
 
 function autoTitle(t){return t.length>30?t.substring(0,30)+"...":t;}
@@ -1144,19 +1144,56 @@ function renderSidebar(){
   if(!chats.length){sbList.innerHTML=`<div class="sb-empty">${t("loading")}</div>`;return;}
   sbList.innerHTML="";
   chats.forEach(function(c){
-    const item=document.createElement("div");item.className="sb-item"+(c.id===currentChatId?" active":"");
-    const title=document.createElement("span");title.className="title";title.textContent=c.title;title.onclick=function(){loadChat(c.id);};
-    const del=document.createElement("button");del.className="del";del.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>';
-    del.onclick=function(e){e.stopPropagation();chats=chats.filter(x=>x.id!==c.id);saveChats();if(currentChatId===c.id)newChat();renderSidebar();};
-    item.appendChild(title);item.appendChild(del);sbList.appendChild(item);
+    const item=document.createElement("div");
+    item.className="sb-item"+(c.id===currentChatId?" active":"");
+    item.setAttribute("role","button");
+    item.setAttribute("tabindex","0");
+    item.setAttribute("aria-label","Buka chat: "+(c.title||"Chat"));
+    // Seluruh baris dapat dipilih, bukan hanya teks judulnya.
+    item.addEventListener("click",function(){loadChat(c.id);});
+    item.addEventListener("keydown",function(e){
+      if(e.target===item&&(e.key==="Enter"||e.key===" ")){e.preventDefault();loadChat(c.id);}
+    });
+    const title=document.createElement("span");
+    title.className="title";
+    title.textContent=c.title||"Chat baru";
+    const del=document.createElement("button");
+    del.className="del";
+    del.type="button";
+    del.setAttribute("aria-label","Hapus chat");
+    del.innerHTML='<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>';
+    del.onclick=function(e){
+      e.preventDefault();e.stopPropagation();
+      if(busy){showToast("Tunggu sampai respons selesai sebelum menghapus chat.");return;}
+      if(currentChatId===c.id)saveCurrentChat();
+      chats=chats.filter(x=>x.id!==c.id);
+      saveChats();
+      if(currentChatId===c.id)newChat();
+      renderSidebar();
+    };
+    item.appendChild(title);
+    item.appendChild(del);
+    sbList.appendChild(item);
   });
 }
 
 function loadChat(id){
-  const c=chats.find(x=>x.id===id);if(!c)return;
-  currentChatId=id;hist=Array.isArray(c.messages)?c.messages.filter(m=>m&&["user","assistant"].includes(m.role)&&typeof m.content==="string"):[];wrap.innerHTML="";hideHero();
-  hist.forEach(function(m){if(m.role==="user"){addUser(m.content);}else{const n=addAI();const cnt=renderContent(m.content);n.bubble.appendChild(cnt);}});
-  bt();closeSb();
+  if(busy){showToast("Tunggu sampai respons selesai sebelum berpindah chat.");return;}
+  const c=chats.find(x=>x.id===id);
+  if(!c)return;
+  // Simpan percakapan yang sedang terbuka sebelum mengganti pilihan.
+  saveCurrentChat();
+  currentChatId=id;
+  hist=Array.isArray(c.messages)?c.messages.filter(m=>m&&["user","assistant"].includes(m.role)&&typeof m.content==="string"):[];
+  wrap.innerHTML="";
+  hideHero();
+  hist.forEach(function(m){
+    if(m.role==="user"){addUser(m.content);}
+    else{const n=addAI();const cnt=renderContent(m.content);n.bubble.appendChild(cnt);}
+  });
+  renderSidebar();
+  bt();
+  closeSb();
 }
 
 function openSb(){sidebar.classList.add("open");overlay.classList.add("show");}
@@ -1307,4 +1344,4 @@ onAuthStateChanged(auth,async(u)=>{
 });
 </script>
 </body>
-  </html>
+              </html>
