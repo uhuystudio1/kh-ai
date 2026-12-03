@@ -1001,13 +1001,33 @@ function renderZipCard(zipData){
   const icon=document.createElement("div");icon.className="zip-icon";icon.innerHTML='<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>';
   const info=document.createElement("div");info.className="zip-info";
   const name=document.createElement("div");name.className="zip-name";name.textContent=filename;
-  const size=document.createElement("div");size.className="zip-size";size.textContent=files.length+" file";info.append(name,size);
+  const count=Number(zipData.file_count)||files.length;
+  const size=document.createElement("div");size.className="zip-size";size.textContent=count+" file";
+  info.append(name,size);
   const actions=document.createElement("div");actions.className="zip-actions";
   const download=document.createElement("button");download.className="zip-btn";download.type="button";download.setAttribute("aria-label","Download ZIP");download.innerHTML='<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
-  download.onclick=async()=>{let objectUrl=null;try{if(!files.length)throw new Error("File ZIP kosong atau tidak valid.");const zip=new JSZip();files.forEach(f=>zip.file(f.name,f.content));const blob=await zip.generateAsync({type:"blob"});objectUrl=URL.createObjectURL(blob);const a=document.createElement("a");a.href=objectUrl;a.download=filename;a.click();showToast(t("toast_zip_ok"));}catch(e){showToast(t("toast_zip_fail")+(e.message||""));}finally{if(objectUrl)setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);}};
+  download.onclick=async()=>{
+    let objectUrl=null;
+    try{
+      let blob;
+      if(typeof zipData.zip_base64==="string"&&zipData.zip_base64.length){
+        const binary=atob(zipData.zip_base64);const bytes=new Uint8Array(binary.length);
+        for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+        blob=new Blob([bytes],{type:"application/zip"});
+      }else{
+        if(!files.length)throw new Error("Data ZIP dari server tidak tersedia.");
+        if(typeof JSZip==="undefined")throw new Error("Library ZIP belum berhasil dimuat.");
+        const zip=new JSZip();files.forEach(f=>zip.file(f.name,f.content));blob=await zip.generateAsync({type:"blob"});
+      }
+      if(!blob||!blob.size)throw new Error("Arsip ZIP kosong.");
+      objectUrl=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=objectUrl;a.download=filename;a.style.display="none";
+      document.body.appendChild(a);a.click();a.remove();showToast(t("toast_zip_ok"));
+    }catch(e){showToast(t("toast_zip_fail")+(e&&e.message?e.message:""));}
+    finally{if(objectUrl)setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);}
+  };
   actions.appendChild(download);card.append(icon,info,actions);return card;
 }
-
 function processAIMessage(text,thinkingText,sources){
   const el=document.createElement("div");el.className="msg ai";
   if(thinkingText){
@@ -1077,7 +1097,7 @@ async function callChatAPI(userText){
     if(thinkMatch){thinkStr=thinkMatch[1].trim();content=content.replace(/<think>[\s\S]*?<\/think>/g,"").trim();}
     const sourcesArr=Array.isArray(d.sources)?d.sources:[];
     hist.push({role:"assistant",content});
-    return{text:content,thinking:thinkStr,sources:sourcesArr,finish_reason:d.choices?.[0]?.finish_reason||d.finish_reason||"stop"};
+    return{text:content,thinking:thinkStr,sources:sourcesArr,file:(d.file&&d.file.action==="create_zip"?d.file:null),finish_reason:d.choices?.[0]?.finish_reason||d.finish_reason||"stop"};
   }catch(e){
     if(hist[hist.length-1]===userEntry)hist.pop();
     return{error:"Connection failed: "+(e&&e.message?e.message:"Unknown error")};
@@ -1096,7 +1116,7 @@ function attachActions(tb,replyText,userMsg,finishReason){
       if(assistantIndex>=0){const turnStart=assistantIndex>0&&hist[assistantIndex-1]?.role==="user"?assistantIndex-1:assistantIndex;hist.splice(turnStart);}
       else if(hist[hist.length-1]?.role==="assistant")hist.pop();
       tb.parentElement.remove();const loading=ld();const result=await callChatAPI(userMsg);loading.remove();
-      if(result.text){const n=addAI();n.bubble.appendChild(renderContent(result.text,true));appendTTSBtn(n.bubble,result.text);attachActions(n.toolbar,result.text,userMsg,result.finish_reason);saveCurrentChat();}
+      if(result.text){const n=addAI();n.bubble.appendChild(renderContent(result.text,true));if(result.file)n.bubble.appendChild(renderZipCard(result.file));appendTTSBtn(n.bubble,result.text);attachActions(n.toolbar,result.text,userMsg,result.finish_reason);saveCurrentChat();}
       else showToast(result.error||"Gagal membuat ulang jawaban.");
     }catch(e){showToast("Regenerate gagal: "+(e.message||e));}
     finally{busy=false;btn.disabled=false;}
@@ -1129,7 +1149,7 @@ async function sd(){
   try{
     const result=await callChatAPI(userText);typingEl.style.display="none";
     if(result.error){const el=document.createElement("div");el.className="msg ai";const heading=document.createElement("div");heading.style.cssText="color:var(--neon);font-weight:bold;";heading.textContent="ERROR";const detail=document.createElement("div");detail.textContent=result.error;el.append(heading,detail);chat.appendChild(el);}
-    else if(result.text){const n=addAI();n.bubble.appendChild(renderContent(result.text,true));appendTTSBtn(n.bubble,result.text);attachActions(n.toolbar,result.text,userText,result.finish_reason);saveCurrentChat();if(userSettings.autoPlay&&!getCreateZipPayload(result.text))speakText(result.text);}
+    else if(result.text){const n=addAI();n.bubble.appendChild(renderContent(result.text,true));if(result.file)n.bubble.appendChild(renderZipCard(result.file));appendTTSBtn(n.bubble,result.text);attachActions(n.toolbar,result.text,userText,result.finish_reason);saveCurrentChat();if(userSettings.autoPlay&&!getCreateZipPayload(result.text))speakText(result.text);}
     else{const n=addAI();n.bubble.textContent="[No reply]";}
   }catch(e){typingEl.style.display="none";const el=document.createElement("div");el.className="msg ai";el.textContent="ERROR: "+(e.message||"Unknown error");chat.appendChild(el);}
   finally{typingEl.style.display="none";saveCurrentChat();busy=false;btn.disabled=false;inp.focus();chat.scrollTop=chat.scrollHeight;}
@@ -1344,4 +1364,4 @@ onAuthStateChanged(auth,async(u)=>{
 });
 </script>
 </body>
-              </html>
+</html>
